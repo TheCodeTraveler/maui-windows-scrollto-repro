@@ -30,19 +30,22 @@ jobs:
 
   run:
     needs: build
-    name: ${{ matrix.arm }} pause ${{ matrix.pause }}
+    name: ${{ matrix.arm }} ${{ matrix.mode }} ${{ matrix.pauses }}
     runs-on: windows-2025
     timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
-        arm: [native-uniform, native-mixed, native-late-zero, native-late-grow, maui-uniform, maui-mixed, maui-mixed-keepoffset, maui-cv2]
-        pause: [0]
+        mode: [sequence]
+        pauses: ['0']
+        arm: [native-uniform, native-uniform-noplaceholders, native-uniform-defaultstyle, native-uniform-minheight0, native-mixed-defaultstyle, maui-uniform-noplaceholders, maui-mixed-noplaceholders, maui-cv2]
         include:
-          - arm: maui-mixed
-            pause: 1000
-          - arm: native-mixed
-            pause: 1000
+          - { arm: native-uniform, mode: sequence, pauses: '0,50,100,200,400,800' }
+          - { arm: maui-mixed, mode: sequence, pauses: '0,50,100,200,400,800' }
+          - { arm: native-uniform, mode: first, pauses: '0,100,200,300,500,1000' }
+          - { arm: native-uniform-minheight0, mode: first, pauses: '0,100,200,300,500,1000' }
+          - { arm: maui-mixed, mode: first, pauses: '0,100,200,300,500,1000' }
+          - { arm: maui-mixed-noplaceholders, mode: first, pauses: '0,100,200,300,500,1000' }
     steps:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
@@ -52,17 +55,18 @@ jobs:
         shell: pwsh
         env:
           LAB_ARM: ${{ matrix.arm }}
-          LAB_PAUSE: ${{ matrix.pause }}
-          LAB_SECONDS: ${{ matrix.pause == 0 && 75 || 200 }}
+          LAB_PAUSES: ${{ matrix.pauses }}
+          LAB_MODE: ${{ matrix.mode }}
+          LAB_SECONDS: ${{ matrix.pauses == '0' && 75 || 200 }}
           LAB_OUT: ${{ github.workspace }}\results\lab.txt
         run: |
           New-Item -ItemType Directory -Force results | Out-Null
           $app = Start-Process -FilePath .\app\ScrollLab.exe -PassThru
           if (-not $app.WaitForExit(420000)) { $app.Kill(); Add-Content results\lab.txt 'TIMED OUT' }
           "exit code $($app.ExitCode)"
-          Get-Content results\lab.txt | Select-String '^(ARM|RESULT|JUMPS|WHERE|CRASH|NOT READY|TIMED OUT)' | Select-Object -First 40
+          Get-Content results\lab.txt | Select-String '^(ARM|RESULT|PAUSES|JUMPS|WHERE|CRASH|NOT READY|TIMED OUT)' | Select-Object -First 40
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: results-${{ matrix.arm }}-${{ matrix.pause }}
+          name: results-${{ matrix.arm }}-${{ matrix.mode }}-${{ matrix.pauses == '0' && 'nopause' || 'sweep' }}
           path: results/

@@ -46,7 +46,8 @@ public static class Lab
 	static readonly List<string> trace = [];
 	static readonly string outputPath = Environment.GetEnvironmentVariable("LAB_OUT") ?? "lab.txt";
 	static readonly double seconds = double.Parse(Environment.GetEnvironmentVariable("LAB_SECONDS") ?? "60", CultureInfo.InvariantCulture);
-	static readonly int pause = int.Parse(Environment.GetEnvironmentVariable("LAB_PAUSE") ?? "0", CultureInfo.InvariantCulture);
+	static readonly int[] pauses = [.. (Environment.GetEnvironmentVariable("LAB_PAUSES") ?? "0").Split(',').Select(static text => int.Parse(text, CultureInfo.InvariantCulture))];
+	static readonly bool isFirstScrollOnly = Environment.GetEnvironmentVariable("LAB_MODE") is "first";
 	static bool isTracing;
 
 	public static string Arm { get; } = Environment.GetEnvironmentVariable("LAB_ARM") ?? "maui-mixed";
@@ -63,9 +64,11 @@ public static class Lab
 
 	public static async Task Run(Grid host)
 	{
-		Write($"ARM {Arm} pause {pause} MAUI {typeof(CollectionView).Assembly.GetName().Version} WinUI {typeof(WListView).Assembly.GetName().Version} OS {Environment.OSVersion.Version}");
+		Write($"ARM {Arm} mode {(isFirstScrollOnly ? "first" : "sequence")} pauses {string.Join(",", pauses)} MAUI {typeof(CollectionView).Assembly.GetName().Version} WinUI {typeof(WListView).Assembly.GetName().Version} OS {Environment.OSVersion.Version}");
 		var jumps = new Dictionary<string, (int Total, int Missed)>();
 		var overshoots = new Dictionary<string, int>();
+		var byPause = new SortedDictionary<int, (int Total, int Missed)>();
+		var step = 0;
 		var repaired = 0;
 		var missed = 0;
 		var total = 0;
@@ -81,15 +84,27 @@ public static class Lab
 			var list = new ListProbe(view, isNative);
 			if (!await WaitUntil(() => list.IsReady, 5000))
 			{
-				Write("NOT READY");
+				Write("NOT READY " + list.DescribeTree());
+				await Task.Delay(200);
 				host.Children.Clear();
 				continue;
 			}
 
+			if (Arm.Contains("noplaceholders", StringComparison.Ordinal))
+			{
+				list.HidePlaceholders();
+			}
+
 			list.StartTracing();
 			var previous = -1;
-			foreach (var target in targets)
+			foreach (var target in isFirstScrollOnly ? [75] : targets)
 			{
+				var pause = pauses[step++ % pauses.Length];
+				if (pause > 0)
+				{
+					await Task.Delay(pause);
+				}
+
 				trace.Clear();
 				isTracing = true;
 				Trace($"scroll to {target}");
@@ -101,6 +116,8 @@ public static class Lab
 				var count = jumps.GetValueOrDefault(key);
 				jumps[key] = (count.Total + 1, count.Missed + (didHit ? 0 : 1));
 				total++;
+				var countOfPause = byPause.GetValueOrDefault(pause);
+				byPause[pause] = (countOfPause.Total + 1, countOfPause.Missed + (didHit ? 0 : 1));
 
 				if (!didHit)
 				{
@@ -113,7 +130,7 @@ public static class Lab
 					repaired += isRepaired ? 1 : 0;
 					if (details++ < 8)
 					{
-						Write($"MISS run {run} {key}: {endState} | second scroll {(isRepaired ? "repaired it" : "did not repair it")}: {list.Describe()}");
+						Write($"MISS run {run} {key}: after {pause} ms: {endState} | second scroll {(isRepaired ? "repaired it" : "did not repair it")}: {list.Describe()}");
 						foreach (var line in trace)
 						{
 							Write("    " + line);
@@ -130,10 +147,6 @@ public static class Lab
 				}
 
 				previous = target;
-				if (pause > 0)
-				{
-					await Task.Delay(pause);
-				}
 			}
 
 			list.StopTracing();
@@ -141,7 +154,8 @@ public static class Lab
 			await Task.Delay(30);
 		}
 
-		Write($"RESULT {Arm} pause {pause}: missed {missed} of {total}, second scroll repaired {repaired}");
+		Write($"RESULT {Arm} mode {(isFirstScrollOnly ? "first" : "sequence")}: missed {missed} of {total}, second scroll repaired {repaired}");
+		Write("PAUSES " + string.Join(", ", byPause.Select(static item => $"{item.Key} ms {item.Value.Missed}/{item.Value.Total}")));
 		Write("JUMPS " + string.Join(", ", jumps.Select(static jump => $"{jump.Key} {jump.Value.Missed}/{jump.Value.Total}")));
 		Write("WHERE " + string.Join(", ", overshoots.OrderByDescending(static item => item.Value).Select(static item => $"{item.Key}: {item.Value}")));
 	}
@@ -190,10 +204,15 @@ public static class Lab
 			SelectionMode = ListViewSelectionMode.None,
 			ItemTemplate = (Microsoft.UI.Xaml.DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(
 				$"<DataTemplate {ns}><StackPanel><TextBlock Height='30' Text='{{Binding Text}}'/><Border Height='120' Background='Red' Visibility='{{Binding DetailVisibility}}'/></StackPanel></DataTemplate>"),
-			ItemContainerStyle = (Microsoft.UI.Xaml.Style)Microsoft.UI.Xaml.Markup.XamlReader.Load(
-				$"<Style {ns} TargetType='ListViewItem'><Setter Property='MinHeight' Value='0'/><Setter Property='Padding' Value='0'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ListViewItem'><ContentPresenter/></ControlTemplate></Setter.Value></Setter></Style>"),
 			ItemsSource = rows
 		};
+
+		if (!Arm.Contains("defaultstyle", StringComparison.Ordinal))
+		{
+			var template = Arm.Contains("minheight0", StringComparison.Ordinal) ? string.Empty : "<Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ListViewItem'><ContentPresenter/></ControlTemplate></Setter.Value></Setter>";
+			list.ItemContainerStyle = (Microsoft.UI.Xaml.Style)Microsoft.UI.Xaml.Markup.XamlReader.Load(
+				$"<Style {ns} TargetType='ListViewItem'><Setter Property='MinHeight' Value='0'/><Setter Property='Padding' Value='0'/>{template}</Style>");
+		}
 
 		if (Arm is "native-late-zero" or "native-late-grow")
 		{
@@ -242,6 +261,35 @@ public sealed class ListProbe(View view, bool isNative)
 	WItemsView? ItemsView => FindDescendant<WItemsView>((view.Handler?.PlatformView as WDependencyObject));
 
 	public bool IsReady => GetRows().Count > 2;
+
+	public void HidePlaceholders()
+	{
+		if (List is WListView list)
+		{
+			list.ShowsScrollingPlaceholders = false;
+		}
+	}
+
+	public string DescribeTree()
+	{
+		StringBuilder text = new();
+		void Add(WDependencyObject? node, int depth)
+		{
+			if (node is null || depth > 9 || text.Length > 1500)
+			{
+				return;
+			}
+
+			text.Append(' ').Append(depth).Append(node.GetType().Name);
+			for (var index = 0; index < Math.Min(VisualTreeHelper.GetChildrenCount(node), 4); index++)
+			{
+				Add(VisualTreeHelper.GetChild(node, index), depth + 1);
+			}
+		}
+
+		Add(view.Handler?.PlatformView as WDependencyObject, 0);
+		return text.ToString();
+	}
 
 	public void ScrollTo(int index)
 	{
