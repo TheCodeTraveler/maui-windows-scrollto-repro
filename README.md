@@ -19,4 +19,4 @@ With a pause of 100 ms or more between scrolls, the `CollectionView` never misse
 
 ## Cause
 
-The plain WinUI `ListView` misses too, so the cause is in WinUI. The WinUI-only repro is [winui-listview-scrollintoview-repro](https://github.com/TheCodeTraveler/winui-listview-scrollintoview-repro).
+The plain WinUI `ListView` misses too, so the cause is in WinUI: [microsoft/microsoft-ui-xaml#13713](https://github.com/microsoft/microsoft-ui-xaml/issues/13713). The WinUI-only repro is [winui-listview-scrollintoview-repro](https://github.com/TheCodeTraveler/winui-listview-scrollintoview-repro).
