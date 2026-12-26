@@ -1,9 +1,22 @@
-# Windows: `CollectionView.ScrollTo` can stop past the requested row
+# .NET MAUI on Windows: `CollectionView.ScrollTo` can stop at the wrong row
 
-Work in progress: this app measures which part of the stack causes it. It scrolls a list to the same rows again and again, and counts how often the requested row does not end up at the top:
+A test app that measures where `CollectionView.ScrollTo(index, position: ScrollToPosition.Start, animate: false)` leaves the list on Windows, and compares it with a plain WinUI `ListView` in the same app.
 
-- `native-*`: a plain WinUI `ListView` (`ScrollIntoView(item, ScrollIntoViewAlignment.Leading)`)
-- `maui-uniform`, `maui-mixed`: a .NET MAUI `CollectionView` with `CollectionViewHandler`
-- `maui-cv2`: a .NET MAUI `CollectionView` with `CollectionViewHandler2`
+It uses the `ListView`-based `CollectionViewHandler`, the Windows default in .NET MAUI 10. .NET MAUI 11 uses `CollectionViewHandler2` by default, which this app doesn't measure.
 
-The results are in the logs of the [workflow runs](../../actions).
+## Results with .NET MAUI 11.0.20
+
+Each scroll starts as soon as the last one is done, without a pause.
+
+| List | Run | Missed |
+|---|---|---|
+| `CollectionView`, rows of one height | [51864295962](https://github.com/TheCodeTraveler/maui-windows-scrollto-repro/actions/runs/51864295962) | 59 of 574 |
+| `CollectionView`, rows of two heights | [51864295962](https://github.com/TheCodeTraveler/maui-windows-scrollto-repro/actions/runs/51864295962) | 43 of 777 |
+| `CollectionView`, `ShowsScrollingPlaceholders = false` on the platform `ListView` | [51865740549](https://github.com/TheCodeTraveler/maui-windows-scrollto-repro/actions/runs/51865740549) | 0 of 2,765 |
+| Plain WinUI `ListView`, rows of one height, `MinHeight="0"` | [51864295962](https://github.com/TheCodeTraveler/maui-windows-scrollto-repro/actions/runs/51864295962) | 62 of 560 |
+
+With a pause of 100 ms or more between scrolls, the `CollectionView` never missed. A second `ScrollTo` repaired every miss.
+
+## Cause
+
+The plain WinUI `ListView` misses too, so the cause is in WinUI. The WinUI-only repro is [winui-listview-scrollintoview-repro](https://github.com/TheCodeTraveler/winui-listview-scrollintoview-repro).
